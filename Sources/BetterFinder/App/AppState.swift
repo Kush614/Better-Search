@@ -625,6 +625,7 @@ final class AppState: ObservableObject {
     }
 
     func normalizeFileURLMentionsInQuery() {
+        guard searchQuery.contains("file://") else { return }
         let rewritten = AppState.rewriteFileURLMentions(in: searchQuery)
         guard rewritten.query != searchQuery || !rewritten.paths.isEmpty else { return }
 
@@ -661,9 +662,8 @@ final class AppState: ObservableObject {
             }
         }
 
-        output = output.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
         let uniquePaths = Array(Set(paths))
-        return (output.trimmingCharacters(in: .whitespacesAndNewlines), uniquePaths)
+        return (output, uniquePaths)
     }
 
     private func buildAssistantSummary(query: String, local: [SearchResult], web: [OnlineSearchResult]) -> String {

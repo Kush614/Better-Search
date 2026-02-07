@@ -256,23 +256,20 @@ struct ContentView: View {
     }
 
     private var contentArea: some View {
-        ZStack(alignment: .topLeading) {
+        HStack(alignment: .top, spacing: 16) {
+            if isFileViewerVisible {
+                fileViewerPanel
+                    .frame(width: 500)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+
             if appState.hasSearched {
                 resultsPanel
-                    .padding(.leading, isFileViewerVisible ? 360 : 0)
                     .transition(.opacity)
             } else {
                 searchWaitingPanel
                     .transition(.opacity)
-            }
-
-            if isFileViewerVisible {
-                fileViewerPanel
-                    .frame(width: 620)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .shadow(color: Color.black.opacity(0.34), radius: 24, x: 0, y: 10)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-                    .zIndex(1)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: appState.hasSearched)
