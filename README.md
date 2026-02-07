@@ -47,6 +47,13 @@ swift build
 ./.build/debug/BetterFinder
 ```
 
+Open Binder as a separate macOS app window:
+```bash
+cd "/Users/petroshong/Documents/Better Finder"
+./scripts/open_binder.sh
+```
+This starts Binder in the background and brings its window to the front.
+
 ## Notes
 - This is a dev-friendly RLS policy that allows reads and inserts from the anon key. Lock it down before production.
 - For large files, you may want to add size limits or file type filters in `Sources/BetterFinder/Services/FileScanner.swift`.

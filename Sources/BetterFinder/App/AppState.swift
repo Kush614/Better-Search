@@ -42,15 +42,19 @@ final class AppState: ObservableObject {
     private var contextFileSnippets: [String: String] = [:]
 
     init() {
-        self.supabaseUrl = defaults.string(forKey: "supabaseUrl") ?? ""
-        self.supabaseAnonKey = defaults.string(forKey: "supabaseAnonKey") ?? ""
-        self.anthropicApiKey = defaults.string(forKey: "anthropicApiKey") ?? ""
-        self.claudeModel = defaults.string(forKey: "claudeModel") ?? "claude-3-5-sonnet-latest"
-        if defaults.object(forKey: "useClaudeAnswers") == nil {
-            self.useClaudeAnswers = true
-        } else {
-            self.useClaudeAnswers = defaults.bool(forKey: "useClaudeAnswers")
-        }
+        self.supabaseUrl = defaults.string(forKey: "supabaseUrl")
+            ?? ProcessInfo.processInfo.environment["BINDER_SUPABASE_URL"]
+            ?? ""
+        self.supabaseAnonKey = defaults.string(forKey: "supabaseAnonKey")
+            ?? ProcessInfo.processInfo.environment["BINDER_SUPABASE_ANON_KEY"]
+            ?? ""
+        self.anthropicApiKey = defaults.string(forKey: "anthropicApiKey")
+            ?? ProcessInfo.processInfo.environment["BINDER_ANTHROPIC_API_KEY"]
+            ?? ""
+        self.claudeModel = defaults.string(forKey: "claudeModel")
+            ?? ProcessInfo.processInfo.environment["BINDER_CLAUDE_MODEL"]
+            ?? "claude-3-5-sonnet-latest"
+        self.useClaudeAnswers = true
         self.rootFolderPath = defaults.string(forKey: "rootFolderPath") ?? ""
         self.saveEmbeddingsLocally = defaults.bool(forKey: "saveEmbeddingsLocally")
         self.localEmbeddingOutputPath = defaults.string(forKey: "localEmbeddingOutputPath") ?? AppState.defaultLocalEmbeddingPath()
@@ -397,6 +401,8 @@ final class AppState: ObservableObject {
     }
 
     func search() {
+        normalizeFileURLMentionsInQuery()
+
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else {
             statusMessage = "Enter a query to search."
@@ -425,7 +431,6 @@ final class AppState: ObservableObject {
         let rootForFileSearch = searchRootPath()
         let contextPathsSnapshot = contextPaths
         let selectedFilePreviewSnapshot = selectedFilePreview
-        let useClaude = useClaudeAnswers
         let claudeKey = anthropicApiKey
         let claudeModelSnapshot = claudeModel
         let historyStore = self.historyStore
@@ -481,27 +486,25 @@ final class AppState: ObservableObject {
             }
             mergedLocal.sort { $0.similarity > $1.similarity }
 
-            if useClaude {
-                let trimmedKey = claudeKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmedKey.isEmpty {
-                    claudeError = "Claude is enabled but no API key is set."
-                } else {
-                    let prompt = AppState.buildClaudePrompt(
-                        query: normalizedQuery,
-                        localResults: mergedLocal,
-                        onlineResults: webMatches,
-                        contextPaths: contextPathsSnapshot,
-                        selectedPreview: selectedFilePreviewSnapshot,
-                        history: historySnapshot
+            let trimmedKey = claudeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedKey.isEmpty {
+                claudeError = "Claude API key is missing in Settings."
+            } else {
+                let prompt = AppState.buildClaudePrompt(
+                    query: normalizedQuery,
+                    localResults: mergedLocal,
+                    onlineResults: webMatches,
+                    contextPaths: contextPathsSnapshot,
+                    selectedPreview: selectedFilePreviewSnapshot,
+                    history: historySnapshot
+                )
+                do {
+                    claudeAnswer = try await ClaudeService(apiKey: trimmedKey, model: claudeModelSnapshot).answer(
+                        systemPrompt: AppState.claudeSystemPrompt(),
+                        userPrompt: prompt
                     )
-                    do {
-                        claudeAnswer = try await ClaudeService(apiKey: trimmedKey, model: claudeModelSnapshot).answer(
-                            systemPrompt: AppState.claudeSystemPrompt(),
-                            userPrompt: prompt
-                        )
-                    } catch {
-                        claudeError = error.localizedDescription
-                    }
+                } catch {
+                    claudeError = error.localizedDescription
                 }
             }
 
@@ -523,8 +526,8 @@ final class AppState: ObservableObject {
                     self.assistantSummary = claudeAnswerSnapshot
                     self.assistantSource = "Claude"
                 } else {
-                    self.assistantSummary = self.buildAssistantSummary(query: normalizedQuery, local: localSnapshot, web: webSnapshot)
-                    self.assistantSource = "Built-in"
+                    self.assistantSummary = "Claude could not produce an answer. Open Settings and verify your Anthropic key."
+                    self.assistantSource = "Claude"
                 }
 
                 if localSnapshot.isEmpty && webSnapshot.isEmpty {
@@ -547,7 +550,7 @@ final class AppState: ObservableObject {
                     self.statusMessage += " Online: \(webErrorSnapshot)"
                 }
                 if let claudeErrorSnapshot {
-                    self.statusMessage += " Claude: \(claudeErrorSnapshot)"
+                    self.statusMessage += " Claude: \(String(claudeErrorSnapshot.prefix(140)))"
                 }
 
                 self.recordSearchHistory(
@@ -619,6 +622,48 @@ final class AppState: ObservableObject {
             with: "$1",
             options: .regularExpression
         )
+    }
+
+    func normalizeFileURLMentionsInQuery() {
+        let rewritten = AppState.rewriteFileURLMentions(in: searchQuery)
+        guard rewritten.query != searchQuery || !rewritten.paths.isEmpty else { return }
+
+        searchQuery = rewritten.query
+        for path in rewritten.paths {
+            addContextPath(path)
+        }
+    }
+
+    nonisolated private static func rewriteFileURLMentions(in input: String) -> (query: String, paths: [String]) {
+        guard !input.isEmpty else { return (input, []) }
+        let pattern = #"file://[^\s]+"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
+            return (input, [])
+        }
+
+        var output = input
+        var paths: [String] = []
+        let nsInput = input as NSString
+        let matches = regex.matches(in: input, options: [], range: NSRange(location: 0, length: nsInput.length))
+
+        for match in matches.reversed() {
+            guard match.range.location != NSNotFound else { continue }
+            let raw = nsInput.substring(with: match.range)
+            guard let url = URL(string: raw), url.isFileURL else { continue }
+            let decodedPath = url.path.removingPercentEncoding ?? url.path
+            let normalized = (decodedPath as NSString).expandingTildeInPath
+            guard !normalized.isEmpty else { continue }
+
+            let token = "[[\((normalized as NSString).lastPathComponent)]]"
+            if let swiftRange = Range(match.range, in: output) {
+                output.replaceSubrange(swiftRange, with: token)
+                paths.append(normalized)
+            }
+        }
+
+        output = output.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+        let uniquePaths = Array(Set(paths))
+        return (output.trimmingCharacters(in: .whitespacesAndNewlines), uniquePaths)
     }
 
     private func buildAssistantSummary(query: String, local: [SearchResult], web: [OnlineSearchResult]) -> String {

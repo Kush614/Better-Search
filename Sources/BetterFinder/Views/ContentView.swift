@@ -114,7 +114,7 @@ struct ContentView: View {
                     isFileViewerVisible.toggle()
                 }
             } label: {
-                Label(isFileViewerVisible ? "Hide Files" : "File Viewer", systemImage: "sidebar.left")
+                Label(isFileViewerVisible ? "Hide Finder" : "Finder Overlay", systemImage: "sidebar.left")
             }
             .buttonStyle(SecondaryGlassButton())
 
@@ -137,22 +137,26 @@ struct ContentView: View {
                 .font(.custom("Avenir Next", size: 14))
                 .foregroundStyle(Color.white.opacity(0.72))
 
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.75))
+
                     TextField(
                         "Search files by concept, feature, or question. Drop files/folders inline.",
                         text: $appState.searchQuery
                     )
                     .textFieldStyle(.plain)
-                    .font(.custom("Avenir Next", size: 31).weight(.medium))
+                    .font(.custom("Avenir Next", size: 24).weight(.medium))
                     .foregroundStyle(.white)
                     .focused($isSearchInputFocused)
                     .onSubmit {
                         appState.search()
                     }
-                    .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+                    .onChange(of: appState.searchQuery) { _ in
+                        appState.normalizeFileURLMentionsInQuery()
+                    }
                     .onTapGesture {
                         focusSearchInput()
                     }
@@ -161,24 +165,31 @@ struct ContentView: View {
                         _ = handleFileDrop(providers: providers)
                     }
 
-                    if appState.searchQuery.contains("[[") {
-                        Text(highlightedMentionsText(from: appState.searchQuery))
-                            .font(.custom("Avenir Next", size: 12))
-                            .lineLimit(2)
+                    Button {
+                        appState.search()
+                    } label: {
+                        Label(appState.isSearching ? "Searching" : "Search", systemImage: "arrow.right.circle.fill")
                     }
+                    .buttonStyle(PrimaryGlowButton())
+                    .disabled(appState.isSearching)
                 }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 74)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.black.opacity(0.24))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(Color.white.opacity(0.20), lineWidth: 1)
+                        )
+                )
 
-                Button {
-                    appState.search()
-                } label: {
-                    Label(appState.isSearching ? "Searching" : "Search", systemImage: "arrow.right.circle.fill")
+                if appState.searchQuery.contains("[[") {
+                    Text(highlightedMentionsText(from: appState.searchQuery))
+                        .font(.custom("Avenir Next", size: 12))
+                        .lineLimit(2)
                 }
-                .buttonStyle(PrimaryGlowButton())
-                .disabled(appState.isSearching)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(inputBackground)
 
             HStack(spacing: 8) {
                 Button("How do I fix this file?") {
@@ -245,35 +256,39 @@ struct ContentView: View {
     }
 
     private var contentArea: some View {
-        HStack(alignment: .top, spacing: 16) {
-            if isFileViewerVisible {
-                fileViewerPanel
-                    .frame(width: 640)
+        ZStack(alignment: .topLeading) {
+            if appState.hasSearched {
+                resultsPanel
+                    .padding(.leading, isFileViewerVisible ? 360 : 0)
+                    .transition(.opacity)
+            } else {
+                searchWaitingPanel
                     .transition(.opacity)
             }
 
-            if appState.hasSearched {
-                resultsPanel
-                    .transition(.opacity)
-            } else {
-                emptyPanel
-                    .transition(.opacity)
+            if isFileViewerVisible {
+                fileViewerPanel
+                    .frame(width: 620)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .shadow(color: Color.black.opacity(0.34), radius: 24, x: 0, y: 10)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    .zIndex(1)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: appState.hasSearched)
         .animation(.easeInOut(duration: 0.2), value: isFileViewerVisible)
     }
 
-    private var emptyPanel: some View {
+    private var searchWaitingPanel: some View {
         VStack(spacing: 12) {
             Image(systemName: "sparkles")
                 .font(.system(size: 42))
                 .foregroundStyle(Color.white.opacity(0.66))
-            Text("Run a search to show results")
+            Text("Search results stay hidden until you search")
                 .font(.custom("Avenir Next", size: 26).weight(.bold))
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
-            Text("Use the center search box. Toggle File Viewer with the top button when needed.")
+            Text("Use the clean search bar above. Finder Overlay can stay open while you type.")
                 .font(.custom("Avenir Next", size: 13))
                 .foregroundStyle(Color.white.opacity(0.72))
                 .multilineTextAlignment(.center)
@@ -608,6 +623,13 @@ struct ContentView: View {
                 .foregroundStyle(Color.white.opacity(0.62))
                 .lineLimit(1)
 
+            if !appState.selectedFilePath.isEmpty {
+                Text(compactPath(appState.selectedFilePath))
+                    .font(.custom("Avenir Next", size: 11))
+                    .foregroundStyle(Color.white.opacity(0.52))
+                    .lineLimit(1)
+            }
+
             ScrollView {
                 Text(appState.selectedFilePreview)
                     .font(.system(size: 12, weight: .regular, design: .monospaced))
@@ -727,7 +749,7 @@ struct ContentView: View {
                     Text((result.filePath as NSString).lastPathComponent)
                         .font(.custom("Avenir Next", size: 15).weight(.bold))
                         .foregroundStyle(.white)
-                    Text(result.filePath)
+                    Text(compactPath(result.filePath))
                         .font(.custom("Avenir Next", size: 11))
                         .foregroundStyle(Color.white.opacity(0.58))
                         .lineLimit(1)
@@ -849,12 +871,9 @@ struct ContentView: View {
                             .background(inputBackground)
                     }
 
-                    Toggle(isOn: $appState.useClaudeAnswers) {
-                        Text("Use Claude for question answering")
-                            .font(.custom("Avenir Next", size: 13).weight(.semibold))
-                            .foregroundStyle(.white)
-                    }
-                    .toggleStyle(SwitchToggleStyle(tint: .cyan))
+                    Text("Anthropic powers all Binder answers.")
+                        .font(.custom("Avenir Next", size: 12))
+                        .foregroundStyle(Color.white.opacity(0.74))
 
                     labeledField("Claude API Key") {
                         SecureField("Anthropic API key", text: $appState.anthropicApiKey)
@@ -989,6 +1008,8 @@ struct ContentView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(Capsule().fill(statusColor.opacity(0.18)))
+            .lineLimit(1)
+            .truncationMode(.tail)
     }
 
     private var statusColor: Color {
@@ -1081,6 +1102,21 @@ struct ContentView: View {
 
     private func revealFile(at path: String) {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+
+    private func compactPath(_ path: String) -> String {
+        if path.isEmpty { return path }
+        let normalized = (path as NSString).expandingTildeInPath
+        let home = NSHomeDirectory()
+        if normalized.hasPrefix(home) {
+            return "~" + normalized.dropFirst(home.count)
+        }
+
+        let components = URL(fileURLWithPath: normalized).pathComponents.filter { $0 != "/" }
+        if components.count <= 3 {
+            return "/" + components.joined(separator: "/")
+        }
+        return ".../" + components.suffix(3).joined(separator: "/")
     }
 
     private func focusSearchInput() {
